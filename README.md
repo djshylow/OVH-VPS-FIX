@@ -1,7 +1,7 @@
 # OVH-VPS-FIX
-# Debian 12 VPS Boot Recovery Guide (HestiaCP Exploit Cleanup)
+# Debian 12 VPS Boot Recovery Guide (Dynamic Linker / Preload Crash Loop)
 
-A comprehensive, step-by-step recovery guide for sysadmins and VPS users experiencing boot failures on Debian 12 due to a compromised `ld.so.preload` and dynamic linker crash loop (commonly associated with older HestiaCP exploits).
+A comprehensive, step-by-step recovery guide for system administrators and VPS users experiencing boot failures on Debian 12 due to a compromised or corrupted `/etc/ld.so.preload` and dynamic linker (`ld.so`) crash loop.
 
 ---
 
@@ -13,25 +13,25 @@ cp: cannot stat '/usr/lib/x86_64-linux-gnu/libnss_cache.so.2': No such file or d
 E: /usr/share/initramfs-tools/hooks/fsck failed with return 1.
 update-initramfs: failed for /boot/initrd.img-x.x.x with 1.
 ```
-Or attempts to run basic commands inside a rescue chroot crash with:
+Or attempts to run basic commands inside a rescue `chroot` session crash with:
 ```text
 ERROR: ld.so: object '/usr/lib/x86_64-linux-gnu/libnss_cache.so.2' from /etc/ld.so.preload cannot be preloaded (file too short): ignored.
 Bus error
 ```
 
 ### Why it happens:
-1. **The Exploit:** An attacker gains execution privileges (often targeting unpatched HestiaCP instances) and attempts persistence by setting up an environment hook in `/etc/ld.so.preload` pointing to a malicious binary, usually `/usr/lib/x86_64-linux-gnu/libnss_cache.so.2`.
-2. **The Breakage:** During automated cleanups, security scans, or package updates, this binary gets modified, emptied, or deleted. 
-3. **The Loop:** Because the dynamic linker (`ld.so`) is forced to load this missing or corrupted library before *any* execution, standard system commands fail. Crucially, `update-initramfs` fails to compile the boot initrd image, leaving the server completely unbootable when rebooted.
+1. **The Preload Block:** A system process or third-party package configure an environmental hook in `/etc/ld.so.preload` pointing to a shared library, commonly `/usr/lib/x86_64-linux-gnu/libnss_cache.so.2`.
+2. **The Missing Dependency:** If this preload file gets corrupted, emptied, or deleted during an upgrade, the dynamic linker (`ld.so`) is forced to try loading it before executing *any* standard command.
+3. **The Boot Loop:** Because the dependency is missing, core command binaries fail to run. This prevents `update-initramfs` from successfully compiling the boot initrd image, leaving the server completely unbootable when restarted.
 
 ---
 
 ## Recovery Steps
 
-Follow these exact steps from your hosting provider's **Rescue Mode** to clean up the preloader, satisfy the package requirements, and safely rebuild your boot images.
+Follow these exact steps from your hosting provider's **Rescue Mode** to clean up the preloader configuration, satisfy library requirements, and successfully rebuild your boot images.
 
 ### 1. Boot into Rescue Mode & Mount the Drive
-Activate **Rescue Mode** on your VPS panel (e.g., OVH Control Panel) and log in via SSH.
+Activate **Rescue Mode** on your VPS control panel and log in via SSH.
 
 Locate your primary system partition (usually `/dev/sdb1` or `/dev/sda1`) and mount it:
 ```bash
@@ -47,24 +47,24 @@ mount --bind /sys /mnt/sys
 mount --bind /run /mnt/run
 ```
 
-Now, enter the server's chroot environment:
+Now, enter your server's `chroot` environment:
 ```bash
 chroot /mnt
 ```
 
-### 3. Neutralize the Preloader Hijack
-If your dynamic linker is currently crashing with `Bus error` or `file too short`, empty the preloader file using your shell's built-in redirect (this avoids loading external binaries that might fail):
+### 3. Neutralize the Preloader Block
+If your dynamic linker is currently crashing with a `Bus error` or throwing `file too short` warnings, empty the preloader configuration file using your shell's built-in redirect. This avoids loading external binaries that might fail during execution:
 ```bash
 > /etc/ld.so.preload
 ```
 
-Once emptied, safely delete it:
+Once the file is emptied, safely delete it:
 ```bash
 rm -f /etc/ld.so.preload
 ```
 
 ### 4. Replace the Missing NSS Library
-The system configuration files expect `libnss_cache` to be present. We will satisfy this compiler requirement by replacing it with a copy of the standard, healthy `libnss_files` library.
+The system configuration files expect `libnss_cache` to be present. Satisfy this compiler requirement by replacing it with a copy of the standard, healthy `libnss_files` library.
 
 First, remove any broken links or empty files:
 ```bash
@@ -83,7 +83,7 @@ ldconfig
 *(Verify that this command runs completely silently without any linker or preload errors.)*
 
 ### 5. Rebuild the Initramfs and GRUB
-Now that the dynamic linker errors are gone, force-compile the failed kernel image and update your bootloader. *(Adjust the kernel version string to match yours)*:
+Now that the dynamic linker errors are gone, force-compile the failed kernel image and update your bootloader. *(Adjust the kernel version string to match your system)*:
 ```bash
 # Rebuild the initramfs boot image
 update-initramfs -c -k 6.1.0-50-cloud-amd64
@@ -108,16 +108,15 @@ umount -l /mnt/run
 umount -l /mnt
 ```
 
-### 7. Boot to Hard Disk & Update HestiaCP
+### 7. Boot to Hard Disk & Update System Packages
 1. In your VPS Control Panel, switch the boot setting from **Rescue Mode** back to **Boot from hard disk**.
 2. Trigger a reboot.
-3. Once back online, SSH into your server as root and immediately patch your HestiaCP installation to secure the server:
+3. Once back online, SSH into your server and run your package updates to ensure all system libraries are clean and fully synced:
 ```bash
-sudo su
-/usr/local/hestia/bin/v-update-sys-hestia-all
+sudo apt update && sudo apt upgrade -y
 ```
 
 ---
 
 ## Contributing & Support
-If you encountered variations of this exploit or have suggestions to make this recovery guide more resilient, feel free to open a Pull Request or issue!
+If you encountered variations of this issue or have suggestions to make this recovery guide more resilient, feel free to open a Pull Request or issue!
